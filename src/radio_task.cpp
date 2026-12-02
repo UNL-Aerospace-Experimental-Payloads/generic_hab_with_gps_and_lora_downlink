@@ -48,6 +48,17 @@ static void radio_failed( uint32_t tick ) {
   }
 }
 
+/* a started send failed or never finished. The chip's state is unknown, and the driver may still think it
+   is sending and answer RADIO_BUSY from now on, so unless this takes it offline, configure it again now.
+   Success doesn't reset the run of failures: only a finished send does, or coming back online */
+static void send_failed( uint32_t tick ) {
+  radioState = RADIO_IDLE;
+  radio_failed( tick );
+  if ( radioState == RADIO_IDLE && !radio.init() ) {
+    radio_failed( tick );
+  }
+}
+
 /* build each kind that is due; a newer one replaces one still waiting (SWR06.20) */
 static void build_due( uint32_t tick ) {
   for ( Downlink* link : LINKS ) {
@@ -129,14 +140,11 @@ void radio_task( void* ) {
         radioState = RADIO_IDLE;
         send_next( tick );                  /* anything else waiting goes now, not a tick later */
       } else if ( result == RADIO_FAILED ) {
-        radioState = RADIO_IDLE;
-        radio_failed( tick );
+        send_failed( tick );
       } else if ( micros() - txStartUs > radio.timeOnAirUs( (uint8_t)txLength ) + TX_MARGIN_US ) {
         txTimeouts++;                       /* the driver can't time out a send: the caller does */
-        radioFailures++;
-        radioState = RADIO_OFFLINE;         /* the chip's state is unknown: configure it again now */
-        triedInit = false;
-        radioNews = "transmission never finished; radio OFFLINE";
+        radioNews = "transmission never finished";
+        send_failed( tick );                /* replaces the news if this one takes it offline */
       }
       break;
     }
